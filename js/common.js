@@ -1,6 +1,24 @@
 /* Konsolarium – gemeinsame Grundfunktionen (App + Spieler) */
 
-const APP = { name: 'Konsolarium', version: '1.5.2', date: '2026-11-19', ejs: '4.2.3', author: 'Kerem' };
+/* Echte Bildschirmhöhe: Als Home-Bildschirm-App meldet iOS 26 eine zu kurze Höhe
+   (unten bliebe ein Streifen frei, Leisten säßen zu hoch, Inhalte wären abgeschnitten). */
+(function fitAppHeight() {
+  const fit = () => {
+    let h = window.innerHeight;
+    const standalone = window.navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+    if (standalone && window.screen) {
+      const land = matchMedia('(orientation: landscape)').matches;
+      const sh = land ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
+      if (sh > h && sh - h < 120) h = sh;
+    }
+    document.documentElement.style.setProperty('--app-h', h + 'px');
+  };
+  fit();
+  window.addEventListener('resize', fit);
+  window.addEventListener('orientationchange', () => setTimeout(fit, 300));
+})();
+
+const APP = { name: 'Konsolarium', version: '1.6.1', date: '2026-12-02', ejs: '4.2.3', author: 'Kerem' };
 
 /* ---------- Einstellungen ---------- */
 const Settings = (() => {
@@ -431,3 +449,40 @@ async function coresCachedCount() {
 
 /* Beim Start anwenden */
 Look.apply();
+
+/* Unteres Fenster (Sheet) mit dem Finger nach unten wegwischen */
+function sheetDrag(sheet, close) {
+  let y0 = null, dy = 0, t0 = 0, active = false;
+  sheet.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1) return;
+    if (matchMedia('(orientation: landscape) and (max-height: 520px)').matches && sheet.classList.contains('pmenu')) return;
+    if (e.target.closest('input, textarea, select')) return;
+    if (!e.target.closest('.grab') && sheet.scrollTop > 0) return;
+    y0 = e.touches[0].clientY; dy = 0; t0 = Date.now(); active = false;
+  }, { passive: true });
+  sheet.addEventListener('touchmove', e => {
+    if (y0 === null) return;
+    dy = e.touches[0].clientY - y0;
+    if (!active) {
+      if (dy > 8 && sheet.scrollTop <= 0) active = true;
+      else { if (dy < -4) y0 = null; return; }
+    }
+    if (e.cancelable) e.preventDefault();
+    sheet.style.transition = 'none';
+    sheet.style.transform = 'translateY(' + Math.max(0, dy) + 'px)';
+  }, { passive: false });
+  const end = () => {
+    if (y0 === null) return;
+    y0 = null;
+    if (!active) return;
+    active = false;
+    const v = dy / Math.max(1, Date.now() - t0);
+    sheet.style.transition = 'transform .22s cubic-bezier(.2,.9,.3,1)';
+    if (dy > Math.min(140, sheet.offsetHeight * 0.3) || (v > 0.6 && dy > 30)) {
+      sheet.style.transform = 'translateY(110%)';
+      setTimeout(close, 190);
+    } else sheet.style.transform = '';
+  };
+  sheet.addEventListener('touchend', end);
+  sheet.addEventListener('touchcancel', end);
+}

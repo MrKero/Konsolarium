@@ -227,15 +227,24 @@ function flushSaves() {
 }
 
 async function exitGame() {
-  if (P.exiting) return; P.exiting = true;
+  const target = 'index.html#/rom/' + encodeURIComponent(P.rom ? P.rom.id : '');
+  /* Zweites Tippen auf ✕ verlässt das Spiel sofort */
+  if (P.exiting) { location.href = target; return; }
+  P.exiting = true;
+  clearLaunch();
   if (P.started) {
-    if (Settings.get('autosave')) { try { P.lastAuto = 0; await saveState('auto'); toast(t('pl.autosaved')); } catch (e) { /* weiter */ } }
-    await flushSaves();
-    try { emu().pause(); } catch (e) { /* egal */ }
-    await flushPlayTime();
-    await sleep(150);
+    toast(t('pl.saving'));
+    /* Speichern darf das Beenden nie blockieren: höchstens 4 Sekunden */
+    const work = (async () => {
+      if (Settings.get('autosave')) { try { P.lastAuto = 0; await saveState('auto'); } catch (e) { /* weiter */ } }
+      await flushSaves();
+      try { emu().pause(); } catch (e) { /* egal */ }
+      try { await flushPlayTime(); } catch (e) { /* egal */ }
+    })();
+    await Promise.race([work, sleep(4000)]);
+    await sleep(120);
   }
-  location.href = 'index.html#/rom/' + encodeURIComponent(P.rom.id);
+  location.href = target;
 }
 
 /* ---------- Menü ---------- */
@@ -259,6 +268,8 @@ async function openMenu() {
     if (keepPaused === true) return;
     try { if (P.started && !wasPaused && e.play) e.play(); } catch (err) { /* egal */ }
   };
+  sheetDrag($('.pmenu', ov), () => { Sfx.back(); close(); });
+
   close.wasPaused = wasPaused;
   ov.addEventListener('click', ev => { if (ev.target === ov) { Sfx.back(); close(); } });
   renderMenu(ov, close);
@@ -455,6 +466,17 @@ function markInput() {
     try { if (!P.menuOpen) emu().play(); } catch (e) { /* egal */ }
   }
 }
+
+/* ---------- Absturz beim Start erkennen ----------
+   Stürzt Safari ab (meist zu wenig Arbeitsspeicher), bleibt dieser Eintrag stehen;
+   die App zeigt beim nächsten Öffnen einen Hinweis mit Lösungsvorschlag. */
+function markLaunch(rom, core) {
+  try { localStorage.setItem('ks.launch', JSON.stringify({ rom: rom.id, name: rom.name, sys: rom.system, core, t: Date.now() })); } catch (e) { /* egal */ }
+}
+function beatLaunch() {
+  try { const o = JSON.parse(localStorage.getItem('ks.launch') || 'null'); if (o) { if (!o.started) o.started = Date.now(); o.beat = Date.now(); localStorage.setItem('ks.launch', JSON.stringify(o)); } } catch (e) { /* egal */ }
+}
+function clearLaunch() { try { localStorage.removeItem('ks.launch'); } catch (e) { /* egal */ } }
 
 function playersSummary() {
   const e = emu();
@@ -776,6 +798,8 @@ async function onGameStart() {
   P.started = true;
   guardSaveMount();
   setupPlayers();
+  beatLaunch();
+  setInterval(beatLaunch, 10000);
   /* Pfad der Spielstand-Datei merken – damit sie auch außerhalb des Spiels ausgetauscht werden kann */
   try {
     const sp = gm().getSaveFilePath();
@@ -836,10 +860,14 @@ async function onGameStart() {
 
   const ext = {};
   biosRecs.forEach(b => { ext['/' + b.fileName] = URL.createObjectURL(b.blob); });
-  const coreSel = (Settings.get('cores') || {})[sys.id];
+  /* Emulator: Spiel-Einstellung > Konsolen-Einstellung > Standard */
+  const okCore = c => c && c !== 'auto' && sys.cores.some(x => x.id === c);
+  const gameCore = rom.prefs && rom.prefs.core;
+  const coreSel = okCore(gameCore) ? gameCore : (Settings.get('cores') || {})[sys.id];
 
   window.EJS_player = '#game';
-  window.EJS_core = coreSel && coreSel !== 'auto' && sys.cores.some(c => c.id === coreSel) ? coreSel : sys.ejs;
+  window.EJS_core = okCore(coreSel) ? coreSel : sys.ejs;
+  markLaunch(rom, okCore(coreSel) ? coreSel : ((sys.cores.find(c => c.id !== 'auto') || {}).id || sys.ejs));
   window.EJS_pathtodata = 'emulatorjs/';
   window.EJS_gameUrl = new File([data.blob], rom.fileName, { type: 'application/octet-stream' });
   window.EJS_gameName = sanitizeName(rom.name + '-' + rom.id.slice(0, 8));
@@ -877,7 +905,7 @@ async function onGameStart() {
       try { gm().saveSaveFiles(); } catch (e) { /* egal */ }
     }
   });
-  window.addEventListener('pagehide', () => { try { if (P.started && !P.exiting) gm().saveSaveFiles(); } catch (e) { /* egal */ } });
+  window.addEventListener('pagehide', () => { clearLaunch(); try { if (P.started && !P.exiting) gm().saveSaveFiles(); } catch (e) { /* egal */ } });
   startTicker();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

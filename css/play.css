@@ -1,6 +1,8 @@
 /* Konsolarium – Spieler */
 
-body.player { background: #0b0a14; color: #f2efff; overflow: hidden; position: fixed; inset: 0; }
+body.player { background: #0b0a14; color: #f2efff; overflow: hidden; position: relative; height: var(--app-h, 100%); min-height: 100%; }
+/* Alles in der Hülle absolut statt „fixed“ – iOS 26 schneidet feste Elemente unten ab */
+body.player > #pbar, body.player > #stage, body.player > .pmenu-ov, body.player > .overlay, body.player > #pmsg, body.player > #notice, body.player > #toast { position: absolute; }
 body.player #toast { bottom: calc(var(--safe-b) + 22px); }
 
 #pbar {

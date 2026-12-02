@@ -253,8 +253,8 @@ const SYSTEMS = [
     id: 'nds', name: 'Nintendo DS', maker: 'Nintendo', year: 2004, type: 'handheld', bits: 32, gen: 7,
     status: 'ready', ejs: 'nds',
     cores: [
-      { id: 'desmume2015', name: 'DeSmuME 2015', dev: 'DeSmuME-Team', license: 'GPL-2.0' },
-      { id: 'melonds', name: 'melonDS', dev: 'Arisotura', license: 'GPL-3.0' }
+      { id: 'melonds', name: 'melonDS', dev: 'Arisotura', license: 'GPL-3.0' },
+      { id: 'desmume2015', name: 'DeSmuME 2015', dev: 'DeSmuME-Team', license: 'GPL-2.0' }
     ],
     ext: ['nds', 'dsi'], bios: { required: false, files: ['bios7.bin', 'bios9.bin', 'firmware.bin'] }, cheats: ['Action Replay'], native: ['Delta (iOS)', 'melonDS (PC/Android)'],
     art: { form: 'clam', c: ['#d9dbe2', '#a9acb6', '#2f2f36', '#8fd0ff'] }

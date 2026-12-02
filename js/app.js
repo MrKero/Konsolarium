@@ -77,22 +77,92 @@ function tabFor(hash) {
   return 'systems';
 }
 
+/* Tableiste: bleibt als Element bestehen; die helle Kapsel gleitet zum aktiven Reiter
+   und lässt sich mit dem Finger über die Leiste ziehen (Loslassen wählt den Reiter). */
+function tabGo(k) {
+  if (tabFor(location.hash) === k && location.hash !== '#/' + k) { go('#/' + k); return; }
+  if (location.hash === '#/' + k) { SCR().scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  go('#/' + k);
+}
+function placeTabInd(btn, instant) {
+  const ind = $('#tabbar .tab-ind');
+  if (!ind || !btn) return;
+  if (instant) ind.style.transition = 'none';
+  ind.style.width = btn.offsetWidth + 'px';
+  ind.style.transform = 'translateX(' + btn.offsetLeft + 'px)';
+  if (instant) { void ind.offsetWidth; ind.style.transition = ''; }
+}
 function renderTabbar() {
+  const bar = $('#tabbar');
   const cur = tabFor(location.hash || '#/systems');
-  const tabs = [['systems', ICON.consoles], ['library', ICON.library], ['saves', ICON.saves], ['settings', ICON.settings]];
-  $('#tabbar').innerHTML = `<div class="tabs" role="tablist">${tabs.map(([k, ic]) =>
-    `<button role="tab" data-tab="${k}" ${cur === k ? 'aria-current="page"' : ''}>${ic}<span>${esc(t('tab.' + k))}</span></button>`).join('')}</div>`;
-  $$('#tabbar button').forEach(b => b.onclick = () => {
-    Sfx.tap();
-    const k = b.dataset.tab;
-    if (tabFor(location.hash) === k && location.hash !== '#/' + k) { go('#/' + k); return; }
-    if (location.hash === '#/' + k) { SCR().scrollTo({ top: 0, behavior: 'smooth' }); return; }
-    go('#/' + k);
+  const lang = Settings.get('lang');
+  if (bar.dataset.lang !== lang) {
+    const tabs = [['systems', ICON.consoles], ['library', ICON.library], ['saves', ICON.saves], ['settings', ICON.settings]];
+    bar.innerHTML = `<div class="tabs" role="tablist"><span class="tab-ind" aria-hidden="true"></span>${tabs.map(([k, ic]) =>
+      `<button role="tab" data-tab="${k}">${ic}<span>${esc(t('tab.' + k))}</span></button>`).join('')}</div>`;
+    bar.dataset.lang = lang;
+    bar.dataset.placed = '';
+    bindTabDrag(bar);
+  }
+  const btns = $$('#tabbar button');
+  btns.forEach(b => { if (b.dataset.tab === cur) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  const active = btns.find(b => b.dataset.tab === cur);
+  if (!bar.dataset.placed) { requestAnimationFrame(() => placeTabInd(active, true)); bar.dataset.placed = '1'; }
+  else placeTabInd(active, false);
+}
+function bindTabDrag(bar) {
+  const tabsEl = $('.tabs', bar), ind = $('.tab-ind', bar);
+  let x0 = null, drag = false, hover = null, suppress = false, pid = null;
+  const btnAt = x => { const bs = $$('button', tabsEl); return bs.find(b => { const r = b.getBoundingClientRect(); return x >= r.left && x <= r.right; }) || (x < bs[0].getBoundingClientRect().left ? bs[0] : bs[bs.length - 1]); };
+  tabsEl.addEventListener('pointerdown', e => { x0 = e.clientX; drag = false; hover = null; pid = e.pointerId; });
+  tabsEl.addEventListener('pointermove', e => {
+    if (x0 === null || e.pointerId !== pid) return;
+    if (!drag) {
+      if (Math.abs(e.clientX - x0) < 10) return;
+      drag = true;
+      try { tabsEl.setPointerCapture(pid); } catch (err) { /* egal */ }
+      bar.classList.add('dragging');
+    }
+    const tr = tabsEl.getBoundingClientRect(), w = ind.offsetWidth;
+    const left = Math.max(0, Math.min(tr.width - w, e.clientX - tr.left - w / 2));
+    ind.style.transform = 'translateX(' + left + 'px)';
+    const b = btnAt(e.clientX);
+    if (b !== hover) { if (hover) Sfx.tap(); hover = b; $$('button', tabsEl).forEach(x => x.classList.toggle('hover', x === b)); }
   });
+  const finish = e => {
+    if (x0 === null || (e && e.pointerId !== pid)) return;
+    x0 = null;
+    if (!drag) return;
+    drag = false; suppress = true; setTimeout(() => { suppress = false; }, 350);
+    bar.classList.remove('dragging');
+    $$('button', tabsEl).forEach(x => x.classList.remove('hover'));
+    const b = hover || btnAt(e ? e.clientX : 0);
+    placeTabInd(b, false);
+    if (b && tabFor(location.hash) !== b.dataset.tab) tabGo(b.dataset.tab);
+    else renderTabbar();
+  };
+  tabsEl.addEventListener('pointerup', finish);
+  tabsEl.addEventListener('pointercancel', finish);
+  tabsEl.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b || suppress) return;
+    Sfx.tap();
+    tabGo(b.dataset.tab);
+  });
+  window.addEventListener('resize', () => renderTabbar());
 }
 
 let lastHash = '';
+/* Nur eine Ansicht gleichzeitig aufbauen – schnelle Reiterwechsel überholen sich sonst */
+let renderBusy = null, renderAgain = false;
+const navStack = [];
 async function render() {
+  if (renderBusy) { renderAgain = true; return renderBusy; }
+  renderBusy = renderNow();
+  try { await renderBusy; } finally { renderBusy = null; }
+  if (renderAgain) { renderAgain = false; return render(); }
+}
+async function renderNow() {
   const hash = location.hash || '#/systems';
   if (lastHash) UI.scroll[lastHash] = SCR().scrollTop;
   const view = $('#view');
@@ -114,6 +184,7 @@ async function render() {
     else if (hash === '#/settings/backup') await viewBackup(view);
     else if (hash === '#/settings/controller') await viewController(view);
     else if (hash === '#/settings/emulators') await viewEmulators(view);
+    else if (hash === '#/settings/data') await viewData(view);
     else if (hash === '#/stats') await viewStats(view);
     else if (hash === '#/settings/help') viewHelp(view);
     else if ((m = hash.match(/^#\/romprefs\/([\w-]+)$/))) await viewRomPrefs(view, m[1]);
@@ -124,8 +195,17 @@ async function render() {
     view.innerHTML = `<div class="empty"><div class="big">${esc(t('c.error', { e: e.message }))}</div></div>`;
   }
   if (hash !== lastHash) {
-    view.classList.remove('page-enter'); void view.offsetWidth; view.classList.add('page-enter');
-    SCR().scrollTop = UI.scroll[hash] || 0;
+    /* Zurück: ohne Einblend-Animation, damit nichts „nachlädt“; vorwärts: kurze Animation */
+    const isBack = navStack.length > 1 && navStack[navStack.length - 2] === hash;
+    if (isBack) navStack.pop(); else navStack.push(hash);
+    if (navStack.length > 50) navStack.shift();
+    view.classList.remove('page-enter');
+    if (!isBack && tabFor(hash) === tabFor(lastHash || hash)) { void view.offsetWidth; view.classList.add('page-enter'); }
+    /* Schwung vom vorherigen Scrollen stoppen (iOS), dann Position setzen */
+    const sc = SCR(), top = UI.scroll[hash] || 0;
+    sc.style.overflowY = 'hidden';
+    sc.scrollTop = top;
+    requestAnimationFrame(() => { sc.style.overflowY = ''; sc.scrollTop = top; });
   }
   lastHash = hash;
 }
@@ -580,14 +660,15 @@ function openSheet(html, onDismiss) {
   let closed = false;
   const close = silent => { if (closed) return; closed = true; ov.remove(); if (!silent && onDismiss) onDismiss(); };
   ov.addEventListener('click', e => { if (e.target === ov) { Sfx.back(); close(); } });
+  sheetDrag(ov.firstElementChild, () => { Sfx.back(); close(); });
   return { el: ov.firstElementChild, close };
 }
 
-function dialog({ title, text, buttons, icon, tone }) {
+function dialog({ title, text, buttons, icon, tone, stack }) {
   return new Promise(resolve => {
     const ov = document.createElement('div');
     ov.className = 'overlay center';
-    ov.innerHTML = `<div class="dialog" role="alertdialog" aria-modal="true">${icon ? `<div class="warn-ico ${tone || ''}">${icon}</div>` : ''}<h3>${esc(title)}</h3>${text ? `<p>${esc(text)}</p>` : ''}<div class="btn-row"></div></div>`;
+    ov.innerHTML = `<div class="dialog" role="alertdialog" aria-modal="true">${icon ? `<div class="warn-ico ${tone || ''}">${icon}</div>` : ''}<h3>${esc(title)}</h3>${text ? `<p>${esc(text)}</p>` : ''}<div class="btn-row${stack ? ' stack' : ''}"></div></div>`;
     const row = $('.btn-row', ov);
     buttons.forEach(b => {
       const el = document.createElement('button');
@@ -1050,9 +1131,10 @@ async function viewSettings(view) {
     <h3 class="h3">${esc(t('set.data'))}</h3>
     <div class="group" style="margin-bottom:10px">${linkRow('#/settings/backup', ICON.backup, '#2fb784', t('set.backup'), esc(Backup.last() ? fmtDate(Backup.last()) : t('bk.neverShort')))}</div>
     <div class="group" id="offgroup">
-      ${linkRow('#/settings/emulators', ICON.chip, '#2fa4e7', t('emu.title'), '<span id="emuval">–</span>')}
+      ${linkRow('#/settings/emulators', ICON.chip, '#2fa4e7', t('emu.title'), `<span id="emuval">${esc(UI.emuVal || '–')}</span>`)}
+      ${linkRow('#/settings/data', ICON.library, '#3a8ce0', t('dm.title'), `<span id="dmval">${esc(UI.dmVal || '–')}</span>`)}
       ${linkRow('#/stats', ICON.chart, '#ff5ca8', t('st.title'), '')}
-      <div class="row"><span class="ico" style="background:#5a6b85">${ICON.disk}</span><span class="lbl">${esc(t('set.storage'))}</span><span class="val" id="storeval">–</span></div>
+      <div class="row"><span class="ico" style="background:#5a6b85">${ICON.disk}</span><span class="lbl">${esc(t('set.storage'))}</span><span class="val" id="storeval">${esc(UI.storeVal || '–')}</span></div>
     </div>
     <h3 class="h3">${esc(t('set.updates'))}</h3>
     <div class="group">
@@ -1074,10 +1156,13 @@ async function viewSettings(view) {
   $$('#aiseg button').forEach(b => b.onclick = () => { Sfx.tap(); Settings.set('autosaveMin', Number(b.dataset.v)); $$('#aiseg button').forEach(x => x.setAttribute('aria-pressed', x === b)); });
   $$('#themeseg button').forEach(b => b.onclick = () => { Sfx.tap(); Settings.set('theme', b.dataset.v); render(); });
   $$('#ffseg button').forEach(b => b.onclick = () => { Sfx.tap(); Settings.set('ffSpeed', Number(b.dataset.v)); $$('#ffseg button').forEach(x => x.setAttribute('aria-pressed', x === b)); });
-  if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then(e => { $('#storeval').textContent = fmtBytes(e.usage); });
+  if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then(e => { UI.storeVal = fmtBytes(e.usage); const el = $('#storeval'); if (el) el.textContent = UI.storeVal; });
   if ('caches' in window) {
     const packs = emulatorPacks();
-    Promise.all(packs.map(packStatus)).then(st => { const el = $('#emuval'); if (el) el.textContent = t('emu.count', { n: st.filter(Boolean).length, m: packs.length }); });
+    Promise.all(packs.map(packStatus)).then(st => { UI.emuVal = t('emu.count', { n: st.filter(Boolean).length, m: packs.length }); const el = $('#emuval'); if (el) el.textContent = UI.emuVal; });
+  }
+  {
+    Promise.all([DB.all('roms'), DB.all('states')]).then(([rs, ss]) => { UI.dmVal = fmtBytes(rs.reduce((n, x) => n + (x.size || 0), 0) + ss.reduce((n, x) => n + (x.size || 0), 0)); const el = $('#dmval'); if (el) el.textContent = UI.dmVal; });
   }
   $('#chk').onclick = async () => {
     Sfx.tap();
@@ -1271,7 +1356,7 @@ const HELP = [
   ['start', 'library', '#3a8ce0'], ['bios', 'chip', '#5a6b85'], ['play', 'consoles', '#8c5cff'], ['saves', 'saves', '#2fb784'],
   ['speed', 'ff', '#e0a400'], ['gestures', 'hand', '#e07a3a'], ['pad', 'sliders', '#3a8ce0'], ['skins', 'palette', '#ff5ca8'],
   ['players', 'consoles', '#e5433d'], ['gameprefs', 'sliders', '#2fa4e7'], ['covers', 'image', '#2fb784'], ['cheats', 'chip', '#e0a400'],
-  ['files', 'file', '#2fa4e7'], ['notes', 'notes', '#e0a400'], ['battery', 'bat', '#2fb784'], ['stats', 'chart', '#ff5ca8'], ['backup', 'backup', '#2fb784'], ['emus', 'chip', '#2fa4e7'], ['home', 'refresh', '#5a6b85'], ['labs', 'info', '#8c5cff']
+  ['data', 'library', '#3a8ce0'], ['crash', 'warn', '#e5433d'], ['files', 'file', '#2fa4e7'], ['notes', 'notes', '#e0a400'], ['battery', 'bat', '#2fb784'], ['stats', 'chart', '#ff5ca8'], ['backup', 'backup', '#2fb784'], ['emus', 'chip', '#2fa4e7'], ['home', 'refresh', '#5a6b85'], ['labs', 'info', '#8c5cff']
 ];
 function viewHelp(view) {
   view.innerHTML = `${topbar('#/settings')}<h1 class="title-xl">${esc(t('help.title'))}</h1>
@@ -1353,6 +1438,90 @@ async function viewEmulators(view) {
   };
 }
 
+/* ---------- Ansicht: Spiele & Speicherstände verwalten ---------- */
+async function viewData(view) {
+  if (!UI.dmTab) UI.dmTab = 'games';
+  if (!UI.dmSort) UI.dmSort = 'size';
+  UI.dmSel = UI.dmSel || new Set();
+  const roms = await DB.all('roms'), states = await DB.all('states');
+  const romById = Object.fromEntries(roms.map(r => [r.id, r]));
+  const stBy = {};
+  states.forEach(x => { (stBy[x.romId] = stBy[x.romId] || []).push(x); });
+  const stSize = id => (stBy[id] || []).reduce((n, x) => n + (x.size || 0), 0);
+  const romBytes = roms.reduce((n, r) => n + (r.size || 0), 0), stBytes = states.reduce((n, x) => n + (x.size || 0), 0);
+  const autos = states.filter(x => x.kind === 'auto');
+  const autoBytes = autos.reduce((n, x) => n + (x.size || 0), 0);
+  const games = UI.dmTab === 'games';
+  /* Auswahl bereinigen (gelöschte Einträge, anderer Reiter) */
+  const valid = new Set(games ? roms.map(r => r.id) : states.map(x => x.id));
+  [...UI.dmSel].forEach(k => { if (!valid.has(k)) UI.dmSel.delete(k); });
+  let items;
+  if (games) {
+    items = roms.slice().sort(UI.dmSort === 'name' ? (a, b) => a.name.localeCompare(b.name) : UI.dmSort === 'recent' ? (a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0) : (a, b) => (b.size || 0) + stSize(b.id) - (a.size || 0) - stSize(a.id));
+  } else {
+    items = states.slice().sort(UI.dmSort === 'name' ? (a, b) => ((romById[a.romId] || {}).name || '').localeCompare((romById[b.romId] || {}).name || '') || b.created - a.created : UI.dmSort === 'recent' ? (a, b) => b.created - a.created : (a, b) => (b.size || 0) - (a.size || 0));
+  }
+  const kindName = x => x.name || (x.kind === 'auto' ? t('saves.auto') : x.kind === 'quick' ? t('saves.quick') : t('saves.slot'));
+  const row = it => {
+    const on = UI.dmSel.has(it.id);
+    if (games) {
+      const n = (stBy[it.id] || []).length, sys = sysById(it.system);
+      return `<button class="row dm-row" data-id="${esc(it.id)}" aria-pressed="${on}"><span class="dm-check">${on ? ICON.check : ''}</span>
+        <span class="lbl">${esc(it.name)}<span class="sub">${esc((sys ? sys.name : it.system) + ', ' + t('dm.states', { n }))}</span></span>
+        <span class="val">${esc(fmtBytes((it.size || 0) + stSize(it.id)))}</span></button>`;
+    }
+    const r = romById[it.romId];
+    return `<button class="row dm-row" data-id="${esc(it.id)}" aria-pressed="${on}"><span class="dm-check">${on ? ICON.check : ''}</span>
+      <span class="lbl">${esc(r ? r.name : '?')}<span class="sub">${esc(kindName(it) + ', ' + fmtDate(it.created, true))}</span></span>
+      <span class="val">${esc(fmtBytes(it.size || 0))}</span></button>`;
+  };
+  const selBytes = () => games ? roms.filter(r => UI.dmSel.has(r.id)).reduce((n, r) => n + (r.size || 0) + stSize(r.id), 0) : states.filter(x => UI.dmSel.has(x.id)).reduce((n, x) => n + (x.size || 0), 0);
+  view.innerHTML = `${topbar('#/settings')}<h1 class="title-xl">${esc(t('dm.title'))}</h1>
+    <p class="tagline">${esc(t('dm.intro'))}</p>
+    <div class="st-tiles dm-tiles">
+      <div><b>${esc(fmtBytes(romBytes + stBytes))}</b><span>${esc(t('dm.total'))}</span></div>
+      <div><b>${esc(fmtBytes(romBytes))}</b><span>${esc(t('dm.gamesN', { n: roms.length }))}</span></div>
+      <div><b>${esc(fmtBytes(stBytes))}</b><span>${esc(t('dm.statesN', { n: states.length }))}</span></div>
+    </div>
+    <div class="seg" id="dmtab" style="margin-top:16px">${[['games', t('dm.tabGames')], ['states', t('dm.tabStates')]].map(([k, l]) => `<button data-v="${k}" aria-pressed="${UI.dmTab === k}">${esc(l)}</button>`).join('')}</div>
+    <div class="dm-bar">
+      <select class="select" id="dmsort">${[['size', t('dm.sortSize')], ['name', t('dm.sortName')], ['recent', t('dm.sortRecent')]].map(([k, l]) => `<option value="${k}" ${UI.dmSort === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+      <button class="btn small" id="dmall" ${items.length ? '' : 'disabled'}>${esc(UI.dmSel.size && UI.dmSel.size === items.length ? t('dm.none') : t('dm.all'))}</button>
+    </div>
+    ${!games && autos.length ? `<div class="group" style="margin-top:12px"><button class="row" id="dmauto"><span class="ico" style="background:#e5433d">${ICON.trash}</span><span class="lbl">${esc(t('dm.delAuto'))}<span class="sub">${esc(t('dm.autoSub', { n: autos.length, s: fmtBytes(autoBytes) }))}</span></span></button></div>` : ''}
+    ${items.length ? `<div class="group" style="margin-top:12px">${items.map(row).join('')}</div>` : `<div class="empty" style="margin-top:20px"><div class="big">${esc(games ? t('dm.noGames') : t('dm.noStates'))}</div></div>`}
+    <p class="muted small" style="margin:12px 6px">${esc(games ? t('dm.gamesNote') : t('dm.statesNote'))}</p>
+    <div class="dm-action" id="dmact" ${UI.dmSel.size ? '' : 'hidden'}>
+      <span>${esc(t('dm.selected', { n: UI.dmSel.size, s: fmtBytes(selBytes()) }))}</span>
+      <button class="btn danger" id="dmdel">${ICON.trash}${esc(t('c.delete'))}</button>
+    </div>`;
+  bindBack(view);
+  $$('#dmtab button').forEach(b => b.onclick = () => { Sfx.tap(); UI.dmTab = b.dataset.v; UI.dmSel.clear(); render(); });
+  $('#dmsort').onchange = e => { UI.dmSort = e.target.value; render(); };
+  $('#dmall').onclick = () => { Sfx.tap(); if (UI.dmSel.size === items.length) UI.dmSel.clear(); else items.forEach(it => UI.dmSel.add(it.id)); render(); };
+  $$('.dm-row', view).forEach(b => b.onclick = () => {
+    Sfx.toggle(!UI.dmSel.has(b.dataset.id));
+    if (UI.dmSel.has(b.dataset.id)) UI.dmSel.delete(b.dataset.id); else UI.dmSel.add(b.dataset.id);
+    const on = UI.dmSel.has(b.dataset.id);
+    b.setAttribute('aria-pressed', on); $('.dm-check', b).innerHTML = on ? ICON.check : '';
+    const act = $('#dmact'); act.hidden = !UI.dmSel.size;
+    $('span', act).textContent = t('dm.selected', { n: UI.dmSel.size, s: fmtBytes(selBytes()) });
+    $('#dmall').textContent = UI.dmSel.size === items.length ? t('dm.none') : t('dm.all');
+  });
+  if ($('#dmauto')) $('#dmauto').onclick = async () => {
+    if (!(await confirmDlg(t('dm.delAuto'), t('dm.delAutoX', { n: autos.length }), t('c.delete'), true))) return;
+    for (const x of autos) await Store.deleteState(x.id);
+    Sfx.ok(); toast(t('dm.deleted')); render();
+  };
+  $('#dmdel').onclick = async () => {
+    const n = UI.dmSel.size;
+    if (!(await confirmDlg(t('c.delete'), games ? t('dm.delGamesX', { n }) : t('dm.delStatesX', { n }), t('c.delete'), true))) return;
+    for (const id of [...UI.dmSel]) { if (games) await Store.deleteRom(id); else await Store.deleteState(id); }
+    UI.dmSel.clear(); UI.dmVal = '';
+    Sfx.ok(); toast(t('dm.deleted')); render();
+  };
+}
+
 /* ---------- Ansicht: Statistik ---------- */
 async function viewStats(view) {
   const roms = await DB.all('roms');
@@ -1430,6 +1599,9 @@ async function viewRomPrefs(view, id) {
   const ffCur = p.ff === undefined ? 'default' : p.ff, aiCur = p.autoMin === undefined ? 'default' : p.autoMin;
   const rwCur = p.rewind === undefined ? 'default' : String(p.rewind), pmCur = p.padMode || 'default';
   const canRw = REWIND_SYS.includes(r.system);
+  const emuChoices = s.cores.filter(c => c.id !== 'auto');
+  const sysCoreId = (Settings.get('cores') || {})[s.id];
+  const sysCoreName = ((emuChoices.find(c => c.id === sysCoreId) || emuChoices[0]) || {}).name || '';
   view.innerHTML = `${topbar('#/rom/' + id)}<h1 class="title-xl">${esc(t('gp.title'))}</h1>
     <p class="tagline">${esc(t('gp.intro', { name: r.name }))}</p>
     <h3 class="h3">${esc(t('gp.skin'))}</h3>
@@ -1438,6 +1610,10 @@ async function viewRomPrefs(view, id) {
       ${anyImg ? skinCard('bild', skin === 'bild', t('skin.bild'), `<img src="${anyImg.url}" alt="">`) : ''}
       ${Pad.ALL_SKINS.map(k => skinCard(k, skin === k, t('skin.' + k))).join('')}
     </div>
+    ${emuChoices.length > 1 ? `<h3 class="h3">${esc(t('det.core'))}</h3>
+    <div class="group"><div class="row"><span class="ico" style="background:#2fa4e7">${ICON.chip}</span><span class="lbl">${esc(t('gp.core'))}</span>
+      <select class="select" id="gcore">${opt('default', p.core || 'default', t('gp.std', { v: sysCoreName }))}${emuChoices.map(c => opt(c.id, p.core || 'default', c.name)).join('')}</select></div></div>
+    <p class="muted small" style="margin:8px 6px 0">${esc(t('gp.coreNote'))}</p>` : ''}
     <h3 class="h3">${esc(t('set.play'))}</h3>
     <div class="group">
       <div class="row"><span class="ico" style="background:#e0a400">${ICON.ff}</span><span class="lbl">${esc(t('set.ffSpeed'))}</span>
@@ -1462,6 +1638,7 @@ async function viewRomPrefs(view, id) {
     Sfx.toggle(true);
   };
   $$('.skin-card', view).forEach(b => b.onclick = () => { $$('.skin-card', view).forEach(x => x.setAttribute('aria-pressed', x === b)); save('skin', b.dataset.k); });
+  if ($('#gcore')) $('#gcore').onchange = e => save('core', e.target.value);
   $('#gff').onchange = e => save('ff', e.target.value === 'default' ? 'default' : Number(e.target.value));
   $('#gai').onchange = e => save('autoMin', e.target.value === 'default' ? 'default' : Number(e.target.value));
   $$('#grw button').forEach(b => b.onclick = () => { $$('#grw button').forEach(x => x.setAttribute('aria-pressed', x === b)); save('rewind', b.dataset.v === 'default' ? 'default' : b.dataset.v === 'true'); });
@@ -1538,6 +1715,7 @@ function viewAbout(view) {
     </div>
     <h3 class="h3">${esc(t('about.versions'))}</h3>
     <div class="group">
+      <div class="src-item"><b>1.6.0 – ${esc(fmtDate(new Date('2026-12-02T12:00:00').getTime()))}</b><span>${esc(t('ver.11'))}</span></div>
       <div class="src-item"><b>1.5.2 – ${esc(fmtDate(new Date('2026-11-19T14:00:00').getTime()))}</b><span>${esc(t('ver.10'))}</span></div>
       <div class="src-item"><b>1.5.1 – ${esc(fmtDate(new Date('2026-11-19T12:00:00').getTime()))}</b><span>${esc(t('ver.9'))}</span></div>
       <div class="src-item"><b>1.5.0 – ${esc(fmtDate(new Date('2026-11-16T13:00:00').getTime()))}</b><span>${esc(t('ver.8'))}</span></div>
@@ -1622,6 +1800,30 @@ async function resetFlow() {
 DB.byIndexSafe = async (store, field, value) => (await DB.all(store)).filter(x => x[field] === value);
 
 /* ---------- Start ---------- */
+/* Hinweis nach einem Absturz beim Spielstart (siehe markLaunch in play.js) */
+async function checkCrash() {
+  let o = null;
+  try { o = JSON.parse(localStorage.getItem('ks.launch') || 'null'); } catch (e) { o = null; }
+  if (!o) return;
+  localStorage.removeItem('ks.launch');
+  const early = !o.started || ((o.beat || o.started) - o.started) < 30000;
+  if (!early || Date.now() - o.t > 6 * 3600e3) return;
+  const sys = sysById(o.sys), r = await DB.get('roms', o.rom);
+  if (!sys || !r) return;
+  const cur = sys.cores.find(c => c.id === o.core);
+  const alt = sys.cores.filter(c => c.id !== 'auto' && c.id !== o.core);
+  const text = t('crash.text', { name: r.name, core: cur ? cur.name : o.core }) + (sys.id === 'nds' ? ' ' + t('crash.nds') : '') + ' ' + t('crash.zip');
+  const v = await dialog({
+    title: t('crash.title'), text, icon: ICON.warn, tone: 'warn',
+    stack: true,
+    buttons: alt.length ? [{ label: t('crash.try', { core: alt[0].name.replace(/ \d{4}$/, '') }), value: alt[0].id, kind: 'primary' }, { label: t('c.ok'), value: null }] : [{ label: t('c.ok'), value: null, kind: 'primary' }]
+  });
+  if (!v) return;
+  r.prefs = Object.assign({}, r.prefs || {}, { core: v });
+  await DB.put('roms', r);
+  location.href = 'play.html?rom=' + encodeURIComponent(r.id);
+}
+
 (async function init() {
   document.body.insertAdjacentHTML('afterbegin', '<div id="bg"></div>');
   Settings.on(k => { if (k === 'lang') renderTabbar(); });
@@ -1630,6 +1832,7 @@ DB.byIndexSafe = async (store, field, value) => (await DB.all(store)).filter(x =
   const rd = localStorage.getItem('ks.restoreDone');
   if (rd) { localStorage.removeItem('ks.restoreDone'); setTimeout(() => toast(t(rd === '2' ? 'bk.doneNoFiles' : 'bk.done'), null, rd === '2' ? 6000 : 2600), 500); }
   render();
+  setTimeout(checkCrash, 600);
   Updater.announce();
   const reg = await Updater.register();
   if (reg) setTimeout(() => Updater.auto(), 2500);

@@ -19,7 +19,7 @@ const Backup = (() => {
   const GAME_STORES = { konsolarium: ['romdata', 'bios'] };
   /* Inhalt ändert sich nie: Vorhandenes nicht neu schreiben */
   const KEEP_EXISTING = { konsolarium: ['romdata', 'bios', 'statedata'] };
-  const LS_SKIP = ['ks.updTried', 'ks.resetDone', 'ks.restoreDone', 'ks.lastBackup', 'ks.bkSnooze'];
+  const LS_SKIP = ['ks.updTried', 'ks.resetDone', 'ks.restoreDone', 'ks.lastBackup', 'ks.bkSnooze', 'ks.launch'];
   const BATCH_RECORDS = 40, BATCH_BYTES = 24 * 1024 * 1024;
 
   const req = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
